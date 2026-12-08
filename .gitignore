@@ -1,5 +1,4 @@
-/.cargo
 /target
 /tmp
-/.antigravity/
 *.exe
+/AGENTS.md
