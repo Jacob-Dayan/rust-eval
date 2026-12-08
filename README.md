@@ -1,4 +1,4 @@
-# 🦀 `rust_eval`
+# 🦀 rust eval
 
 **`rust_eval`** (binary: `rs-eval`) is a lightweight Rust CLI tool that reads Rust source code interactively from standard input (`stdin`), validates it, compiles it using standalone `rustc`, and executes it on the fly in an `Eval`-style workflow.
 
