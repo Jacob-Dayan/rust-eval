@@ -32,10 +32,8 @@ pub fn main() -> ExitCode {
 /// Reads code from stdin, auto-wraps in `fn main` if omitted, and runs it via `rustc`.
 ///
 /// Returns `Ok(true)` on exit signals, or `Ok(false)` to continue the REPL loop.
-///
-/// Note: Uses a dumb hack of `input.contains("fn ")` check to reject functions without a `main()`,
-/// which will false-positive on `"fn "` inside string literals or comments.
-/// will be pathced in the future.
+/// If no `fn main` is detected by [`MAIN_RE`], [`FN_RE`] is used to reject inputs
+/// that define other functions instead of wrapping them in an implicit `main`.
 pub fn run(rl: &mut EvalEditor) -> io::Result<bool> {
     let Some(mut input) = read_input(rl)? else {
         return Ok(true);
@@ -46,7 +44,7 @@ pub fn run(rl: &mut EvalEditor) -> io::Result<bool> {
     }
 
     if !MAIN_RE.is_match(&input) {
-        if input.contains("fn ") {
+        if FN_RE.is_match(&input) {
             return new_io_error!("No valid main function found.");
         }
         input = format!("fn main() {{\n{input}\n}}");

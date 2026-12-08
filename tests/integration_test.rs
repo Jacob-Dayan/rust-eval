@@ -1,9 +1,8 @@
-#[macro_use]
-extern crate rust_eval as rs_eval;
-
-use rs_eval::consts;
+use rust_eval::{
+    NavAction, RustEvalHelper, clean_temp_dir, compile_and_run, consts, create_editor, prelude::*,
+};
 use std::fs;
-use std::io::{self, Cursor, Read};
+use std::io::Cursor;
 use std::process::Stdio;
 use std::sync::Mutex;
 
@@ -128,7 +127,6 @@ fn test_compile_and_run_arithmetic_evaluation() -> io::Result<()> {
 
 #[test]
 fn test_default_editor_and_history() {
-    use rs_eval::{create_editor, prelude::*};
     let mut rl = DefaultEditor::new().expect("Failed to create DefaultEditor");
     let test_line = "let x = 42;";
     let added = rl.add_history_entry(test_line);
@@ -144,7 +142,6 @@ fn test_default_editor_and_history() {
 
 #[test]
 fn test_eval_helper_nav_action() {
-    use rs_eval::{NavAction, RustEvalHelper};
     let helper = RustEvalHelper::new();
     assert_eq!(helper.get_nav_action(), NavAction::Enter);
     assert_eq!(helper.get_split_pos(), None);
@@ -167,9 +164,83 @@ fn test_eval_helper_nav_action() {
 
 #[test]
 fn test_create_editor_with_enter_binding() {
-    use rs_eval::create_editor;
     let editor = create_editor();
-    assert!(editor.is_ok(), "Failed to create EvalEditor with Enter binding");
+    assert!(
+        editor.is_ok(),
+        "Failed to create EvalEditor with Enter binding"
+    );
     let rl = editor.unwrap();
-    assert!(rl.helper().is_some(), "EvalEditor helper should be configured");
+    assert!(
+        rl.helper().is_some(),
+        "EvalEditor helper should be configured"
+    );
+}
+
+#[test]
+fn test_fn_re_matches_function_definitions() {
+    let cases = [
+        "fn foo() {}",
+        "fn foo () {}",
+        "    fn indented(x: i32) -> i32 { x }",
+        "pub fn bar() {}",
+        "pub(crate) fn baz(a: usize) {}",
+        "pub(super) fn qux() {}",
+        "pub(in crate::a::b) fn scoped() {}",
+        "const fn add(a: i32, b: i32) -> i32 { a + b }",
+        "async fn fetch() {}",
+        "unsafe fn danger() {}",
+        "extern fn ffi_default() {}",
+        r#"extern "C" fn ffi_c() {}"#,
+        r#"extern "C-unwind" fn ffi_unwind() {}"#,
+        r#"pub const unsafe extern "C" fn combo<T: Clone>(x: T) -> T { x }"#,
+        "pub async unsafe fn combo_async<'a, T>(x: &'a T) {}",
+        "fn generic<T>(x: T) -> T { x }",
+        "fn nested_generic<T: Into<Vec<u8>>>(x: T) {}",
+        "fn closure_bound<F: Fn(i32) -> i32>(f: F) {}",
+        "fn spaced_generic <T, U> (x: T, y: U) {}",
+        "fn r#match() {}",
+        "let x = 1;\nfn later_line() {}",
+    ];
+
+    for case in cases {
+        assert!(
+            consts::FN_RE.is_match(case),
+            "Expected FN_RE to match: {case:?}"
+        );
+    }
+}
+
+#[test]
+fn test_fn_re_rejects_non_function_inputs() {
+    let cases = [
+        "let x = 1 + 2;",
+        r#"println!("hello world");"#,
+        r#"println!("fn foo() {{}}");"#,
+        r#"let s = "pub fn bar() {}";"#,
+        "// fn commented() {}",
+        "/* fn block_commented() {} */",
+        "let f: fn(i32) -> i32 = |x| x;",
+        "type Callback = fn(i32) -> i32;",
+        "fn_helper();",
+        "let fn_name = 42;",
+        "struct FnWrapper;",
+    ];
+
+    for case in cases {
+        assert!(
+            !consts::FN_RE.is_match(case),
+            "Expected FN_RE NOT to match: {case:?}"
+        );
+    }
+}
+
+#[test]
+fn test_temp_dir_scoped_per_process() {
+    let expected_name = format!("rust-eval-{}", std::process::id());
+    assert_eq!(
+        consts::TEMP_DIR.file_name().and_then(|n| n.to_str()),
+        Some(expected_name.as_str())
+    );
+    assert!(consts::CODE_FILE.starts_with(&*consts::TEMP_DIR));
+    assert!(consts::EXEC_FILE.starts_with(&*consts::TEMP_DIR));
 }

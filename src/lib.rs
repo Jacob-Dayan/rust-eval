@@ -9,7 +9,7 @@ use crate::prelude::*;
 #[macro_export]
 macro_rules! new_io_error {
     ($e:expr) => {
-        Err(std::io::Error::new(std::io::ErrorKind::Other, $e))
+        Err(::std::io::Error::other($e))
     };
 }
 
@@ -17,7 +17,7 @@ macro_rules! new_io_error {
 macro_rules! clean_temp_dir {
     () => {
         if $crate::consts::TEMP_DIR.exists() {
-            let _ = std::fs::remove_dir_all(&*$crate::consts::TEMP_DIR);
+            let _ = ::std::fs::remove_dir_all(&*$crate::consts::TEMP_DIR);
         }
     };
 }
@@ -26,7 +26,7 @@ macro_rules! clean_temp_dir {
 macro_rules! clear_screen {
     () => {{
         print!("\x1b[H\x1b[2J\x1b[3J");
-        let _ = <std::io::Stdout as std::io::Write>::flush(&mut std::io::stdout());
+        let _ = <::std::io::Stdout as ::std::io::Write>::flush(&mut ::std::io::stdout());
     }};
 }
 
@@ -360,10 +360,10 @@ macro_rules! read_all {
 #[macro_export]
 macro_rules! compile_and_run {
     () => {
-        $crate::compile_and_run!(std::process::Stdio::inherit())
+        $crate::compile_and_run!(::std::process::Stdio::inherit())
     };
     ($rustc_stderr:expr) => {{
-        let compile_status = std::process::Command::new("rustc")
+        let compile_status = ::std::process::Command::new("rustc")
             .arg(&*$crate::consts::CODE_FILE)
             .arg("--out-dir")
             .arg(&*$crate::consts::TEMP_DIR)
@@ -371,19 +371,19 @@ macro_rules! compile_and_run {
             .status()?;
 
         if compile_status.success() {
-            let status = std::process::Command::new(&*$crate::consts::EXEC_FILE)
-                .stdin(std::process::Stdio::inherit())
-                .stdout(std::process::Stdio::inherit())
-                .stderr(std::process::Stdio::inherit())
+            let status = ::std::process::Command::new(&*$crate::consts::EXEC_FILE)
+                .stdin(::std::process::Stdio::inherit())
+                .stdout(::std::process::Stdio::inherit())
+                .stderr(::std::process::Stdio::inherit())
                 .status()?;
 
             if status.success() {
-                Ok::<(), std::io::Error>(())
+                Ok::<(), ::std::io::Error>(())
             } else {
-                new_io_error!("Program has exited with a non-zero status.")
+                $crate::new_io_error!("Program has exited with a non-zero status.")
             }
         } else {
-            new_io_error!("Compilation failed.")
+            $crate::new_io_error!("Compilation failed.")
         }
     }};
 }
