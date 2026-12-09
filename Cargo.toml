@@ -13,8 +13,7 @@ name = "rs-eval"
 path = "src/main.rs"
 
 [profile.release]
-opt-level = 3
+opt-level = 2
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true
