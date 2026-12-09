@@ -104,10 +104,10 @@ To exit, press Ctrl+C or type `exit`.
 │   └── main.rs             # CLI entry point, validation, temp workspace lifecycle, and execution
 ├── tests/
 │   └── integration_test.rs # Integration tests for compilation, macros, editor, and regex matchers
-├── build/
-│   ├── build_unix.sh       # Release build & install script for Unix/macOS
-│   ├── build_system.ps1    # System-wide release build & install script for Windows
-│   └── build_user.ps1      # Per-user release build & install script for Windows
+├── install/
+│   ├── install-unix.sh       # Release build & install script for Unix/macOS
+│   ├── install-system.ps1    # System-wide release build & install script for Windows
+│   └── install-user.ps1      # Per-user release build & install script for Windows
 └── Cargo.toml
 ```
 
