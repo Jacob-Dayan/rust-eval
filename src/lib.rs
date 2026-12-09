@@ -14,15 +14,6 @@ macro_rules! new_io_error {
 }
 
 #[macro_export]
-macro_rules! clean_temp_dir {
-    () => {
-        if $crate::consts::TEMP_DIR.exists() {
-            let _ = ::std::fs::remove_dir_all(&*$crate::consts::TEMP_DIR);
-        }
-    };
-}
-
-#[macro_export]
 macro_rules! clear_screen {
     () => {{
         print!("\x1b[H\x1b[2J\x1b[3J");
@@ -354,24 +345,29 @@ macro_rules! read_all {
     };
 }
 
-/// Compiles `tmp.rs` using raw `rustc` and runs the resulting binary.
+/// Compiles a Rust source file using raw `rustc` into `out_dir` and runs the resulting binary.
 ///
 /// Only the standard library is available (no external crate dependencies).
 #[macro_export]
 macro_rules! compile_and_run {
-    () => {
-        $crate::compile_and_run!(::std::process::Stdio::inherit())
+    ($code_file:expr, $out_dir:expr, $exec_file:expr) => {
+        $crate::compile_and_run!(
+            $code_file,
+            $out_dir,
+            $exec_file,
+            ::std::process::Stdio::inherit()
+        )
     };
-    ($rustc_stderr:expr) => {{
+    ($code_file:expr, $out_dir:expr, $exec_file:expr, $rustc_stderr:expr) => {{
         let compile_status = ::std::process::Command::new("rustc")
-            .arg(&*$crate::consts::CODE_FILE)
+            .arg($code_file)
             .arg("--out-dir")
-            .arg(&*$crate::consts::TEMP_DIR)
+            .arg($out_dir)
             .stderr($rustc_stderr)
             .status()?;
 
         if compile_status.success() {
-            let status = ::std::process::Command::new(&*$crate::consts::EXEC_FILE)
+            let status = ::std::process::Command::new($exec_file)
                 .stdin(::std::process::Stdio::inherit())
                 .stdout(::std::process::Stdio::inherit())
                 .stderr(::std::process::Stdio::inherit())

@@ -1,12 +1,15 @@
-use rust_eval::{
-    NavAction, RustEvalHelper, clean_temp_dir, compile_and_run, consts, create_editor, prelude::*,
-};
+use rust_eval::{NavAction, RustEvalHelper, compile_and_run, consts, create_editor, prelude::*};
 use std::fs;
 use std::io::Cursor;
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Mutex;
 
-static ENV_MUTEX: Mutex<()> = Mutex::new(());
+fn temp_eval_env() -> io::Result<(tempfile::TempDir, PathBuf, PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let code_file = dir.path().join("tmp.rs");
+    let exec_file = dir.path().join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
+    Ok((dir, code_file, exec_file))
+}
 
 macro_rules! simulate_stdin {
     ($input:expr) => {{
@@ -30,65 +33,57 @@ fn test_simulate_stdin_variations() {
 
 #[test]
 fn test_compile_and_run_success() -> io::Result<()> {
-    let _guard = ENV_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    clean_temp_dir!();
+    let (dir, code_file, exec_file) = temp_eval_env()?;
 
-    fs::create_dir_all(&*consts::TEMP_DIR)?;
     let code = format!(
         "{}\nfn main() {{\n    println!(\"Hello from integration test!\");\n}}\n{}",
         consts::HEADER,
         consts::FOOTER
     );
-    fs::write(&*consts::CODE_FILE, code)?;
+    fs::write(&code_file, code)?;
 
-    let result = compile_and_run!();
+    let result = compile_and_run!(&code_file, dir.path(), &exec_file);
     assert!(
         result.is_ok(),
         "Expected code compilation and execution to succeed"
     );
 
-    clean_temp_dir!();
     Ok(())
 }
 
 #[test]
 fn test_compile_and_run_compilation_failure() -> io::Result<()> {
-    let _guard = ENV_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    clean_temp_dir!();
+    let (dir, code_file, exec_file) = temp_eval_env()?;
 
-    fs::create_dir_all(&*consts::TEMP_DIR)?;
     let invalid_code = format!(
         "{}\nfn main() {{\n    println!(\"Missing closing parenthesis\";\n}}\n{}",
         consts::HEADER,
         consts::FOOTER
     );
-    fs::write(&*consts::CODE_FILE, invalid_code)?;
+    fs::write(&code_file, invalid_code)?;
 
-    let result = compile_and_run!(Stdio::null());
+    let result = compile_and_run!(&code_file, dir.path(), &exec_file, Stdio::null());
     assert!(
         result.is_err(),
         "Expected compilation to fail for invalid syntax"
     );
     assert_eq!(result.unwrap_err().to_string(), "Compilation failed.");
 
-    clean_temp_dir!();
     Ok(())
 }
 
 #[test]
 fn test_compile_and_run_runtime_panic() -> io::Result<()> {
-    let _guard = ENV_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    clean_temp_dir!();
+    let (dir, code_file, exec_file) = temp_eval_env()?;
 
-    fs::create_dir_all(&*consts::TEMP_DIR)?;
     let panic_code = format!(
         "{}\nfn main() {{\n    panic!(\"Explicit runtime test panic!\");\n}}\n{}",
         consts::HEADER,
         consts::FOOTER
     );
-    fs::write(&*consts::CODE_FILE, panic_code)?;
+    fs::write(&code_file, panic_code)?;
 
-    let result = compile_and_run!();
+    let result = compile_and_run!(&code_file, dir.path(), &exec_file);
     assert!(
         result.is_err(),
         "Expected runtime execution to fail due to panic"
@@ -98,30 +93,26 @@ fn test_compile_and_run_runtime_panic() -> io::Result<()> {
         "Program has exited with a non-zero status."
     );
 
-    clean_temp_dir!();
     Ok(())
 }
 
 #[test]
 fn test_compile_and_run_arithmetic_evaluation() -> io::Result<()> {
-    let _guard = ENV_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    clean_temp_dir!();
+    let (dir, code_file, exec_file) = temp_eval_env()?;
 
-    fs::create_dir_all(&*consts::TEMP_DIR)?;
     let arithmetic_code = format!(
         "{}\nfn main() {{\n    let a = 10;\n    let b = 20;\n    assert_eq!(a + b, 30);\n}}\n{}",
         consts::HEADER,
         consts::FOOTER
     );
-    fs::write(&*consts::CODE_FILE, arithmetic_code)?;
+    fs::write(&code_file, arithmetic_code)?;
 
-    let result = compile_and_run!();
+    let result = compile_and_run!(&code_file, dir.path(), &exec_file);
     assert!(
         result.is_ok(),
         "Expected arithmetic expressions to evaluate successfully"
     );
 
-    clean_temp_dir!();
     Ok(())
 }
 
@@ -235,12 +226,21 @@ fn test_fn_re_rejects_non_function_inputs() {
 }
 
 #[test]
-fn test_temp_dir_scoped_per_process() {
-    let expected_name = format!("rust-eval-{}", std::process::id());
-    assert_eq!(
-        consts::TEMP_DIR.file_name().and_then(|n| n.to_str()),
-        Some(expected_name.as_str())
-    );
-    assert!(consts::CODE_FILE.starts_with(&*consts::TEMP_DIR));
-    assert!(consts::EXEC_FILE.starts_with(&*consts::TEMP_DIR));
+fn test_temp_dir_isolation_and_raii_cleanup() -> io::Result<()> {
+    let (dir1, code_file1, exec_file1) = temp_eval_env()?;
+    let (dir2, _code_file2, _exec_file2) = temp_eval_env()?;
+
+    assert_ne!(dir1.path(), dir2.path());
+    assert!(code_file1.starts_with(dir1.path()));
+    assert!(exec_file1.starts_with(dir1.path()));
+
+    let dir1_path = dir1.path().to_path_buf();
+    fs::write(&code_file1, "fn main() {}")?;
+    assert!(dir1_path.exists());
+    assert!(code_file1.exists());
+
+    drop(dir1);
+    assert!(!dir1_path.exists());
+
+    Ok(())
 }

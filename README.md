@@ -11,7 +11,7 @@
 * **Regex Validation & Implicit `main` Wrapping:** Uses pre-compiled `LazyLock<Regex>` matchers (`MAIN_RE` and `FN_RE`) to detect `fn main(...)` and other Rust function definitions (including `pub`/`pub(...)`, `const`, `async`, `unsafe`, `extern`, and generic signatures). If no `main` function or other function definition is present, the snippet is automatically wrapped inside an implicit `fn main() { ... }`. If another function is defined without `main`, an error is returned instead of wrapping it.
 * **Standalone `rustc` Compilation:** Compiles snippets directly with `rustc`, so only the Rust standard library (`std`) is available (no external Cargo crates or dependencies).
 * **Cross-Platform Support:** Automatically handles execution targets and temp paths for Unix (`Linux`/`macOS`) and `Windows` (`.exe`).
-* **Per-Process Isolated Build Environment:** Manages a process-scoped temporary directory in the system temp folder (`std::env::temp_dir() / "rust-eval-<pid>"`) for source generation and compilation so concurrent `rs-eval` instances do not collide, cleaning up automatically after execution or on error.
+* **Per-Run Isolated Build Environment:** Creates a fresh `tempfile::TempDir` for each evaluation run so source generation and compilation never collide, relying on `tempfile::TempDir`'s `Drop` (RAII) implementation for automatic cleanup on return or error.
 * **Direct Terminal I/O:** `compile_and_run!` inherits `stdin`, `stdout`, and `stderr` directly for both `rustc` diagnostics and the compiled program, and prints an error message if compilation fails or the program exits with a non-zero status.
 
 ---
@@ -20,9 +20,9 @@
 
 1. **Input Reading:** Displays a `>>> ` prompt (and `... ` for continuation lines) and accepts multi-line code until `Ctrl+D` (Unix/macOS) or `Ctrl+Z` (Windows) is pressed. You can navigate left/right/up/down to edit any line before submitting, or use built-in commands (`clear`, `exit`/`quit`, `Ctrl+C`).
 2. **Validation & Wrapping:** Evaluates input against pre-compiled `LazyLock<Regex>` patterns (`MAIN_RE` and `FN_RE`). If a valid `fn main(...)` signature exists, it uses the input as-is. If no `main` exists and `FN_RE` does not match another function definition, it automatically wraps the input inside `fn main() { ... }`. If other functions are defined without a `main`, it returns an error.
-3. **Source Preparation:** Creates the per-process temporary directory (`rust-eval-<pid>`) and writes `tmp.rs`, wrapped with auto-generated header and footer comments.
+3. **Source Preparation:** Creates a fresh `tempfile::TempDir` for the run and writes `tmp.rs`, wrapped with auto-generated header and footer comments.
 4. **Compilation & Execution:** Invokes standalone `rustc` (standard library only, no external Cargo crates) to compile `tmp.rs` into the temporary directory. On successful compilation, executes the generated binary (`tmp` or `tmp.exe`) with `stdin`, `stdout`, and `stderr` inherited directly from the terminal. On compilation failure or a non-zero exit status, prints an error message.
-5. **Cleanup:** Removes the temporary workspace after execution or on failure.
+5. **Cleanup:** Automatically removes the temporary workspace via RAII when `tempfile::TempDir` is dropped on return or error.
 
 ---
 
@@ -99,9 +99,9 @@ To exit, press Ctrl+C or type `exit`.
 .
 ├── src/
 │   ├── lib.rs              # Exported macros, helpers, and REPL input handling
-│   ├── consts.rs           # Path constants, Regex matchers, Header & Footer wrappers
+│   ├── consts.rs           # Prompt/color constants, Regex matchers, Header & Footer wrappers
 │   ├── prelude.rs          # Re-exports of common rustyline and I/O types
-│   └── main.rs             # CLI entry point, validation, process control, and cleanup
+│   └── main.rs             # CLI entry point, validation, temp workspace lifecycle, and execution
 ├── tests/
 │   └── integration_test.rs # Integration tests for compilation, macros, editor, and regex matchers
 ├── build/

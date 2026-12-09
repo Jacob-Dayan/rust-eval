@@ -22,7 +22,6 @@ pub fn main() -> ExitCode {
             Ok(false) => print!("\n\n"),
             Err(e) => {
                 eprintln!("{e}");
-                clean_temp_dir!();
                 return ExitCode::FAILURE;
             }
         }
@@ -50,14 +49,14 @@ pub fn run(rl: &mut EvalEditor) -> io::Result<bool> {
         input = format!("fn main() {{\n{input}\n}}");
     }
 
-    clean_temp_dir!();
-    fs::create_dir_all(&*TEMP_DIR)?;
+    let dir = tempfile::tempdir()?;
+    let code_file = dir.path().join("tmp.rs");
+    let exec_file = dir.path().join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
 
-    fs::write(&*CODE_FILE, format!("{HEADER}{input}{FOOTER}"))?;
+    fs::write(&code_file, format!("{HEADER}{input}{FOOTER}"))?;
 
     print!("\n\n");
-    let result = compile_and_run!();
-    clean_temp_dir!();
+    compile_and_run!(&code_file, dir.path(), &exec_file)?;
 
-    result.map(|_| false)
+    Ok(false)
 }
