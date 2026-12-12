@@ -1,5 +1,5 @@
 use rs_eval::prelude::*;
-use rs_eval::{consts::*, *};
+use rs_eval::*;
 use rust_eval as rs_eval;
 use std::{fs, process::ExitCode};
 
@@ -28,13 +28,13 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// Reads code from stdin, auto-wraps in `fn main` if omitted, and runs it via `rustc`.
+/// Reads code from stdin, validates and wraps it via [`prepare_source`], and runs it with `rustc`.
 ///
 /// Returns `Ok(true)` on exit signals, or `Ok(false)` to continue the REPL loop.
-/// If no `fn main` is detected by [`MAIN_RE`], [`FN_RE`] is used to reject inputs
-/// that define other functions instead of wrapping them in an implicit `main`.
+/// Inputs that define top-level functions without a `main` entry point
+/// ([`InputKind::HasOtherFn`]) are rejected with an error instead of being wrapped.
 pub fn run(rl: &mut EvalEditor) -> io::Result<bool> {
-    let Some(mut input) = read_input(rl)? else {
+    let Some(input) = read_input(rl)? else {
         return Ok(true);
     };
 
@@ -42,18 +42,15 @@ pub fn run(rl: &mut EvalEditor) -> io::Result<bool> {
         return Ok(false);
     }
 
-    if !MAIN_RE.is_match(&input) {
-        if FN_RE.is_match(&input) {
-            return new_io_error!("No valid main function found.");
-        }
-        input = format!("fn main() {{\n{input}\n}}");
-    }
+    let source = prepare_source(&input)?;
 
     let dir = tempfile::tempdir()?;
     let code_file = dir.path().join("tmp.rs");
-    let exec_file = dir.path().join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
+    let exec_file = dir
+        .path()
+        .join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
 
-    fs::write(&code_file, format!("{HEADER}{input}{FOOTER}"))?;
+    fs::write(&code_file, source)?;
 
     print!("\n\n");
     compile_and_run!(&code_file, dir.path(), &exec_file)?;

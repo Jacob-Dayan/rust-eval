@@ -1,10 +1,12 @@
 pub mod consts;
+pub mod parse;
 pub mod prelude;
 
 use std::sync::{Arc, Mutex};
 
 pub use crate as rs_eval;
 use crate::prelude::*;
+pub use parse::{InputKind, classify_input, prepare_source};
 
 #[macro_export]
 macro_rules! new_io_error {

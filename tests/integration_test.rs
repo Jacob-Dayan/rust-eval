@@ -1,4 +1,7 @@
-use rust_eval::{NavAction, RustEvalHelper, compile_and_run, consts, create_editor, prelude::*};
+use rust_eval::{
+    InputKind, NavAction, RustEvalHelper, classify_input, compile_and_run, consts, create_editor,
+    prelude::*, prepare_source,
+};
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -7,7 +10,9 @@ use std::process::Stdio;
 fn temp_eval_env() -> io::Result<(tempfile::TempDir, PathBuf, PathBuf)> {
     let dir = tempfile::tempdir()?;
     let code_file = dir.path().join("tmp.rs");
-    let exec_file = dir.path().join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
+    let exec_file = dir
+        .path()
+        .join(if cfg!(windows) { "tmp.exe" } else { "tmp" });
     Ok((dir, code_file, exec_file))
 }
 
@@ -168,7 +173,39 @@ fn test_create_editor_with_enter_binding() {
 }
 
 #[test]
-fn test_fn_re_matches_function_definitions() {
+fn test_classify_input_has_main() {
+    let cases = [
+        "fn main() {}",
+        "fn main () {}",
+        "pub fn main() {}",
+        "pub(crate) fn main() {}",
+        "fn main() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }",
+        "pub(crate)fn main(){}",
+        "#[allow(dead_code)]fn main(){}",
+        "fn main()->(){}",
+        r#"extern"C" fn main(){}"#,
+        "fn r#main() {}",
+        "#[allow(dead_code)]\nfn main() {}",
+        "/// Entry point doc comment\nfn main() {}",
+        "#![allow(unused)]\nfn main() {}",
+        "\u{feff}fn main() {}",
+        "fn helper() -> i32 { 42 }\nfn main() { let _ = helper(); }",
+        "fn main() { let _ = helper(); }\nfn helper() -> i32 { 42 }",
+        "fn main() { fn inner() {} inner(); }",
+        "mod sub { pub fn run() {} }\nfn main() { sub::run(); }",
+    ];
+
+    for case in cases {
+        assert_eq!(
+            classify_input(case),
+            InputKind::HasMain,
+            "Expected HasMain for: {case:?}"
+        );
+    }
+}
+
+#[test]
+fn test_classify_input_has_other_fn() {
     let cases = [
         "fn foo() {}",
         "fn foo () {}",
@@ -189,40 +226,182 @@ fn test_fn_re_matches_function_definitions() {
         "fn nested_generic<T: Into<Vec<u8>>>(x: T) {}",
         "fn closure_bound<F: Fn(i32) -> i32>(f: F) {}",
         "fn spaced_generic <T, U> (x: T, y: U) {}",
+        "fn with_where<T>(x: T) where T: Clone { let _ = x.clone(); }",
         "fn r#match() {}",
-        "let x = 1;\nfn later_line() {}",
+        "fn r#fn() {}",
+        "pub(crate)fn foo(){}",
+        r#"extern"C" fn foo(){}"#,
+        r#"pub(crate)const unsafe extern"C" fn bar(){}"#,
+        "#[inline]fn attr_no_space(){}",
+        "fn compact_ret()->i32{42}",
+        "fn compact_where<T>()where T:Copy{}",
+        "#[inline]\nfn attr_fn() {}",
+        "#![allow(dead_code)]\nfn inner_attr_fn() {}",
+        "const X: i32 = 1;\nfn later_line() {}",
+        "fn outer() { fn main() {} }",
+        "fn one() {}\nfn two() {}",
     ];
 
     for case in cases {
-        assert!(
-            consts::FN_RE.is_match(case),
-            "Expected FN_RE to match: {case:?}"
+        assert_eq!(
+            classify_input(case),
+            InputKind::HasOtherFn,
+            "Expected HasOtherFn for: {case:?}"
         );
     }
 }
 
 #[test]
-fn test_fn_re_rejects_non_function_inputs() {
+fn test_classify_input_snippet() {
     let cases = [
+        // Bare statements and expressions
         "let x = 1 + 2;",
-        r#"println!("hello world");"#,
-        r#"println!("fn foo() {{}}");"#,
+        "1 + 2",
+        r#"println!("hello")"#,
+        r#"println!("hello");"#,
+        "if true { 1 } else { 2 }",
+        "for i in 0..3 { println!(\"{i}\"); }",
+        "{ let a = 1; a + 2 }",
+        // Empty, whitespace, and comment-only inputs
+        "",
+        "   \n\t  ",
+        "// fn main() {}",
+        "/* fn foo() {} */",
+        "/* outer /* fn main() {} */ */",
+        // False positives inside strings, raw strings, and comments
+        r#"println!("fn main() {{}}");"#,
         r#"let s = "pub fn bar() {}";"#,
-        "// fn commented() {}",
-        "/* fn block_commented() {} */",
+        r###"let raw = r#"fn main() {}"#;"###,
+        "let multi = \"hello\nfn foo() {}\nworld\";",
+        "/*\nfn main() {}\n*/\nlet x = 1;",
+        // Function pointer types and `fn`-prefixed identifiers
         "let f: fn(i32) -> i32 = |x| x;",
         "type Callback = fn(i32) -> i32;",
         "fn_helper();",
         "let fn_name = 42;",
+        "let r#fn = 42;",
         "struct FnWrapper;",
+        // Nested items inside mod / impl / trait / macro_rules! / extern blocks
+        "mod inner { fn main() {} }",
+        "mod inner { pub fn helper() -> i32 { 42 } }\nprintln!(\"{}\", inner::helper());",
+        "struct S;\nimpl S { fn main() {} }",
+        "struct S;\nimpl S { fn hi() {} }\nS::hi();",
+        "trait T { fn main() {} }",
+        "macro_rules! mk { () => { fn main() {} }; }",
+        r#"extern "C" { fn abs(x: i32) -> i32; }"#,
+        r#"unsafe extern "C" { fn abs(x: i32) -> i32; }"#,
+        // Statements mixed with local helper functions
+        "let x = 1;\nfn later_line() {}",
+        "let x = 1;\nfn local_helper(n: i32) -> i32 { n + 1 }\nprintln!(\"{}\", local_helper(x));",
+        // Inner and outer attributes on snippets
+        "#![allow(unused)]\nlet x = 1;",
+        "#[allow(unused_variables)]\nlet x = 1;",
+        "#[derive(Debug)]\nstruct P { x: i32 }\nlet p = P { x: 1 };\nprintln!(\"{p:?}\");",
+        // Non-function items only
+        "use std::fmt;",
+        "struct Foo { x: i32 }",
+        "const N: usize = 4;",
     ];
 
     for case in cases {
-        assert!(
-            !consts::FN_RE.is_match(case),
-            "Expected FN_RE NOT to match: {case:?}"
+        assert_eq!(
+            classify_input(case),
+            InputKind::Snippet,
+            "Expected Snippet for: {case:?}"
         );
     }
+}
+
+#[test]
+fn test_classify_input_invalid_syntax() {
+    let cases = [
+        "fn main() {",
+        r#"println!("Missing closing parenthesis";"#,
+        "fn main( { }",
+        r#"println!("unclosed"#,
+        "let x = ;",
+        "struct Foo { x: }",
+        "fn main() { let x = ; }",
+        "fn 123() {}",
+        "use std::io::;",
+        "@@@",
+        // `"C"fn` lexes as a string literal with an invalid suffix `fn` in Rust.
+        r#"extern"C"fn main(){}"#,
+        r#"extern"C"fn foo(){}"#,
+    ];
+
+    for case in cases {
+        assert_eq!(
+            classify_input(case),
+            InputKind::InvalidSyntax,
+            "Expected InvalidSyntax for: {case:?}"
+        );
+    }
+}
+
+#[test]
+fn test_prepare_source_wrapping_and_rejection() {
+    let has_main = "fn main() { println!(\"ok\"); }";
+    let prepared_main = prepare_source(has_main).expect("HasMain should succeed");
+    assert_eq!(
+        prepared_main,
+        format!("{}{has_main}{}", consts::HEADER, consts::FOOTER)
+    );
+
+    let has_other_fn = "fn helper() -> i32 { 42 }";
+    let err = prepare_source(has_other_fn).expect_err("HasOtherFn should return an error");
+    assert_eq!(err.to_string(), "No valid main function found.");
+
+    let snippet = "let x = 1 + 2;";
+    let prepared_snippet = prepare_source(snippet).expect("Snippet should succeed");
+    assert_eq!(
+        prepared_snippet,
+        format!(
+            "{}fn main() {{\n{snippet}\n}}{}",
+            consts::HEADER,
+            consts::FOOTER
+        )
+    );
+
+    let invalid = "let x = ;";
+    let prepared_invalid = prepare_source(invalid).expect("InvalidSyntax should wrap for rustc");
+    assert_eq!(
+        prepared_invalid,
+        format!(
+            "{}fn main() {{\n{invalid}\n}}{}",
+            consts::HEADER,
+            consts::FOOTER
+        )
+    );
+}
+
+#[test]
+fn test_prepare_source_end_to_end_compile_and_run() -> io::Result<()> {
+    let cases = [
+        r#"fn r#main() { println!("raw main ok"); }"#,
+        "struct Counter(i32);\nimpl Counter {\n    fn inc(&self) -> i32 { self.0 + 1 }\n}\nassert_eq!(Counter(41).inc(), 42);",
+        "let x = 41;\nfn add_one(n: i32) -> i32 { n + 1 }\nassert_eq!(add_one(x), 42);",
+    ];
+
+    for input in cases {
+        let (dir, code_file, exec_file) = temp_eval_env()?;
+        let source = prepare_source(input)?;
+        fs::write(&code_file, source)?;
+        let result = compile_and_run!(&code_file, dir.path(), &exec_file);
+        assert!(
+            result.is_ok(),
+            "Expected prepared source to compile and run for: {input:?}"
+        );
+    }
+
+    let (dir, code_file, exec_file) = temp_eval_env()?;
+    let invalid_source = prepare_source("let x = ;")?;
+    fs::write(&code_file, invalid_source)?;
+    let err = compile_and_run!(&code_file, dir.path(), &exec_file, Stdio::null())
+        .expect_err("Expected rustc compilation failure for malformed statement");
+    assert_eq!(err.to_string(), "Compilation failed.");
+
+    Ok(())
 }
 
 #[test]
